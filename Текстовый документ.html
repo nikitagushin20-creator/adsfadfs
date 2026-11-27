@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Склад и Закупки</title>
+    <style>
+        :root {
+            --bg-color: #f4f4f9;
+            --text-color: #333;
+            --card-bg: #ffffff;
+            --button-color: #3498db;
+            --button-text: #ffffff;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            margin: 0;
+            padding: 15px;
+            box-sizing: border-box;
+        }
+        h2 { font-size: 18px; margin-top: 0; }
+        .tabs {
+            display: flex;
+            gap: 5px;
+            margin-bottom: 15px;
+        }
+        .tab-btn {
+            flex: 1;
+            padding: 10px;
+            border: none;
+            background: #e2e8f0;
+            color: #333;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: bold;
+            font-size: 13px;
+        }
+        .tab-btn.active {
+            background: var(--button-color);
+            color: var(--button-text);
+        }
+        .section { display: none; }
+        .section.active { display: block; }
+        .card {
+            background: var(--card-bg);
+            padding: 12px;
+            border-radius: 8px;
+            margin-bottom: 10px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+        }
+        label { display: block; margin-bottom: 5px; font-size: 14px; font-weight: bold; }
+        select, input {
+            width: 100%;
+            padding: 8px;
+            margin-bottom: 10px;
+            border: 1px solid #ccc;
+            border-radius: 5px;
+            box-sizing: border-box;
+        }
+        button.action-btn {
+            background: var(--button-color);
+            color: var(--button-text);
+            border: none;
+            padding: 10px;
+            border-radius: 5px;
+            cursor: pointer;
+            width: 100%;
+            font-size: 15px;
+            font-weight: bold;
+        }
+        .result-box {
+            background: #fff;
+            border-left: 4px solid var(--button-color);
+            padding: 10px;
+            margin-top: 10px;
+            white-space: pre-line;
+            font-size: 14px;
+        }
+        .stock-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 6px 0;
+            border-bottom: 1px solid #eee;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="tabs">
+        <button class="tab-btn active" onclick="switchTab('list')">(список)</button>
+        <button class="tab-btn" onclick="switchTab('stock')">Склад</button>
+        <button class="tab-btn" onclick="switchTab('games')">Игры</button>
+    </div>
+
+    <!-- РАЗДЕЛ СПИСОК -->
+    <div id="section-list" class="section active">
+        <div class="card">
+            <h2>Расчет закупки на мероприятие</h2>
+            <label>Выберите игру:</label>
+            <select id="gameSelect"></select>
+
+            <label>Количество участников (вилка):</label>
+            <select id="peopleSelect" onchange="toggleManualPeople()">
+                <option value="10">1. До 14 (напр. 10 чел)</option>
+                <option value="18">2. 15 - 20 (напр. 18 чел)</option>
+                <option value="25">3. Свыше 20 (напр. 25 чел)</option>
+                <option value="manual">✏️ Ввести свое число</option>
+            </select>
+            <input type="number" id="manualPeopleInput" placeholder="Введите число людей" style="display:none;" value="10">
+
+            <button class="action-btn" onclick="calculateShopping()">Рассчитать закупку</button>
+            <div id="shoppingResult" class="result-box" style="display:none;"></div>
+        </div>
+    </div>
+
+    <!-- РАЗДЕЛ СКЛАД -->
+    <div id="section-stock" class="section">
+        <div class="card">
+            <h2>Остатки на складе</h2>
+            <div id="stockList"></div>
+        </div>
+        <div class="card">
+            <h2>Внести / Списать товар</h2>
+            <label>Товар:</label>
+            <select id="stockProductSelect"></select>
+            <label>Количество (+ внести, - списать):</label>
+            <input type="number" id="stockDelta" step="0.5" value="1">
+            <button class="action-btn" onclick="updateStock()">Обновить склад</button>
+        </div>
+    </div>
+
+    <!-- РАЗДЕЛ ИГРЫ -->
+    <div id="section-games" class="section">
+        <div class="card">
+            <h2>Доступные игры и рецепты</h2>
+            <div id="gamesInfo"></div>
+        </div>
+    </div>
+
+<script>
+    let db = {
+        products: {
+            "молоко": { unit: "мл", stock: 5000, rounding: "liter" },
+            "яйца": { unit: "шт", stock: 30, rounding: "dozen" },
+            "сахар": { unit: "г", stock: 2000, rounding: "kg" },
+            "мука": { unit: "г", stock: 3000, rounding: "flour" },
+            "сгущенка": { unit: "пач.", stock: 5, rounding: "pack" },
+            "масло растительное": { unit: "мл", stock: 1000, rounding: "bottle" },
+            "яблоки": { unit: "шт", stock: 15, rounding: "piece" }
+        },
+        games: {
+            "АК": {
+                small: { "Блины": { "молоко": 400, "яйца": 4, "сахар": 50, "мука": 400, "сгущенка": 0.5 }, "Смузи": { "яблоки": 4 } },
+                large: { "Блины": { "молоко": 400, "яйца": 4, "сахар": 50, "мука": 400, "сгущенка": 0.5 }, "Смузи": { "яблоки": 6 } }
+            },
+            "БШ": {
+                small: { "Драники": { "картошка": 4, "яйца": 2, "масло растительное": 100 } },
+                large: { "Драники": { "картошка": 6, "яйца": 3, "масло растительное": 150 } }
+            }
+        }
+    };
+
+    function switchTab(tabId) {
+        document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        document.getElementById('section-' + tabId).classList.add('active');
+        event.target.classList.add('active');
+        if(tabId === 'stock') renderStock();
+        if(tabId === 'games') renderGames();
+    }
+
+    function initUI() {
+        const gameSelect = document.getElementById('gameSelect');
+        gameSelect.innerHTML = '';
+        for (let g in db.games) {
+            gameSelect.innerHTML += `<option value="${g}">${g}</option>`;
+        }
+        renderStockProducts();
+        renderStock();
+        renderGames();
+    }
+
+    function renderStockProducts() {
+        const sel = document.getElementById('stockProductSelect');
+        sel.innerHTML = '';
+        for (let p in db.products) {
+            sel.innerHTML += `<option value="${p}">${p} (${db.products[p].unit})</option>`;
+        }
+    }
+
+    function toggleManualPeople() {
+        const val = document.getElementById('peopleSelect').value;
+        document.getElementById('manualPeopleInput').style.display = (val === 'manual') ? 'block' : 'none';
+    }
+
+    // Округление растительного масла строго с шагом 0.5 литра (500 мл)
+    function roundForPurchase(amount, rounding, productName) {
+        if (amount <= 0) return 0;
+        if (productName && productName.toLowerCase().includes("масло растительное")) {
+            return Math.ceil(amount / 500) * 500;
+        }
+        if (rounding === "dozen") return Math.ceil(amount / 10) * 10;
+        if (rounding === "pack" || rounding === "piece") return Math.ceil(amount);
+        if (rounding === "kg") return Math.ceil(amount / 1000) * 1000;
+        if (rounding === "flour") return Math.ceil(amount / 2000) * 2000;
+        if (rounding === "liter") {
+            let full = Math.floor(amount / 1000) * 1000;
+            let rem = amount - full;
+            return full === 0 ? 1000 : (rem <= 100 ? full : full + 1000);
+        }
+        return Math.ceil(amount);
+    }
+
+    function formatAmount(val, unit) {
+        if (unit === 'мл' && val >= 1000) return (val/1000).toFixed(1).replace('.0','') + ' л';
+        if (unit === 'г' && val >= 1000) return (val/1000).toFixed(1).replace('.0','') + ' кг';
+        return val + ' ' + unit;
+    }
+
+    function calculateShopping() {
+        const gameName = document.getElementById('gameSelect').value;
+        let peopleVal = document.getElementById('peopleSelect').value;
+        let people = (peopleVal === 'manual') ? parseInt(document.getElementById('manualPeopleInput').value) || 10 : parseInt(peopleVal);
+
+        let bracket = (people <= 14) ? 'small' : 'large';
+        let dishes = db.games[gameName][bracket] || db.games[gameName]['small'];
+
+        let needed = {};
+        for (let dish in dishes) {
+            let recipe = dishes[dish];
+            for (let prod in recipe) {
+                let qty = recipe[prod];
+                needed[prod] = (needed[prod] || 0) + qty;
+            }
+        }
+
+        let output = `<b>Игра:</b> ${gameName} (${people} чел.)\n\n<b>Надо докупить:</b>\n`;
+        let hasDeficit = false;
+
+        for (let prod in needed) {
+            let totalNeeded = needed[prod];
+            let stock = db.products[prod] ? db.products[prod].stock : 0;
+            let deficit = totalNeeded - stock;
+
+            if (deficit > 0) {
+                hasDeficit = true;
+                let roundedBuy = roundForPurchase(deficit, db.products[prod]?.rounding, prod);
+                output += `• ${prod} — ${format_amount(roundedBuy, db.products[prod].unit)}\n`;
+            }
+        }
+
+        if (!hasDeficit) {
+            output += "Ничего докупать не нужно, всё есть на складе!";
+        }
+
+        let resBox = document.getElementById('shoppingResult');
+        resBox.style.display = 'block';
+        resBox.innerHTML = output;
+    }
+
+    function renderStock() {
+        let list = document.getElementById('stockList');
+        list.innerHTML = '';
+        for (let p in db.products) {
+            list.innerHTML += `<div class="stock-item"><span><b>${p}</b></span><span>${formatAmount(db.products[p].stock, db.products[p].unit)}</span></div>`;
+        }
+    }
+
+    function updateStock() {
+        let prod = document.getElementById('stockProductSelect').value;
+        let delta = parseFloat(document.getElementById('stockDelta').value) || 0;
+        if (db.products[prod].unit === 'мл' && delta < 50 && delta > 0) delta *= 1000;
+        
+        db.products[prod].stock = Math.max(0, db.products[prod].stock + delta);
+        renderStock();
+        alert('Склад обновлен!');
+    }
+
+    function renderGames() {
+        let info = document.getElementById('gamesInfo');
+        info.innerHTML = '';
+        for (let g in db.games) {
+            info.innerHTML += `<b>${g}</b>: Рецепты для вилок до 14 и 15-20 активны.<br>`;
+        }
+    }
+
+    window.onload = initUI;
+</script>
+</body>
+</html>
